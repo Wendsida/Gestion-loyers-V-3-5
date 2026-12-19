@@ -230,10 +230,10 @@ function go(v,p,mode){
   render();window.scrollTo(0,0);
 }
 window.addEventListener('popstate',e=>{const st=e.state;if(!st||!st.v)return;if(MODE==='cloud'&&!ME.uid)return;go(st.v,st.p,'pop');});
-function navOf(v){let n=({home:'home',tenants:'tenants',tenant:'tenants',tform:'tenants',pay:'pay',receipt:'pay',expenses:'expenses',more:'more',reports:'more',dues:isAdmin()?'more':'home',settings:'more'})[v];if(!isAdmin()&&n==='more')n='settings';return n;}
+function navOf(v){let n=({home:'home',tenants:'tenants',tenant:'tenants',tform:'tenants',pay:'pay',receipt:'pay',expenses:'expenses',more:'more',reports:'more',dues:isAdmin()?'more':'dues',settings:'more'})[v];if(!isAdmin()&&n==='more')n='settings';return n;}
 function renderNav(){
   const items=isAdmin()?[['home','📊','Tableau',"go('home')"],['tenants','👥','Locataires',"go('tenants')"],['pay','💰','Paiement','payNew()'],['expenses','🧾','Dépenses',"go('expenses')"],['more','☰','Plus',"go('more')"]]
-                      :[['home','📊','Tableau',"go('home')"],['tenants','👥','Locataires',"go('tenants')"],['pay','💰','Encaisser','payNew()'],['settings','⚙️','Réglages',"go('settings')"]];
+                      :[['home','📊','Tableau',"go('home')"],['tenants','👥','Locataires',"go('tenants')"],['pay','💰','Encaisser','payNew()'],['dues','📋','Restes',"go('dues')"],['settings','⚙️','Réglages',"go('settings')"]];
   $('#nav').innerHTML=items.map(i=>`<button data-v="${i[0]}" onclick="${i[3]}"><span>${i[1]}</span>${i[2]}</button>`).join('');
   $('nav').style.display=(MODE==='cloud'&&!ME.uid)?'none':'';
 }
@@ -300,7 +300,6 @@ function home(){
     :`<div class="kpi"><small>Mes encaissements</small><b>${money(mine)}</b></div><div class="kpi"><small>Locataires à jour</small><b>${rows.length-late.length} / ${rows.length}</b></div>`;
   return head(db.settings.owner||'Gestion Loyers')+
   (needBackup?`<div class="card warn"><b>💾 Pensez à sauvegarder vos données</b>${MODE==='cloud'?'<div class="hint" style="color:inherit">Le service gratuit ne fait pas de sauvegarde automatique : une suppression définitive est irréversible.</div>':''}<div class="hint" style="color:inherit">Dernière sauvegarde : ${dev.lastBackup?fmtDate(new Date(dev.lastBackup).toISOString().slice(0,10)):'jamais'}.</div><div class="btns"><button class="btn sm" onclick="exportData()">Sauvegarder maintenant</button></div></div>`:'')+`
-  ${isAdmin()?'':`<div class="btns" style="margin:0 0 12px"><button class="btn sec" onclick="go('dues')">📋 Restes à payer</button></div>`}
   <div class="mnav"><button onclick="S.month=shiftMonth(S.month,-1);render()">‹</button><b onclick="S.month=curMonth();render()">${monthLabel(m)}</b><button onclick="S.month=shiftMonth(S.month,1);render()">›</button></div>
   <div class="grid">
     <div class="kpi p"><small>Loyers attendus</small><b>${money(expected)}</b></div>
@@ -760,8 +759,8 @@ function duesV(){
   const rows=duesList(),total=rows.reduce((a,r)=>a+r.total,0),byM={};
   rows.forEach(r=>r.list.forEach(x=>{const o=byM[x.m]||(byM[x.m]={sum:0,n:0});o.sum+=x.rest;o.n++;}));
   const months=Object.keys(byM).sort();
-  if(!rows.length)return head('Restes à payer',isAdmin()?"go('more')":"go('home')")+'<div class="empty card">🎉 Tous les locataires sont à jour.</div>'+collectorCard();
-  return head('Restes à payer',isAdmin()?"go('more')":"go('home')")+`
+  if(!rows.length)return head('Restes à payer',isAdmin()?"go('more')":'')+'<div class="empty card">🎉 Tous les locataires sont à jour.</div>'+collectorCard();
+  return head('Restes à payer',isAdmin()?"go('more')":'')+`
   <div class="grid">
     <div class="kpi bad"><small>Locataires non à jour</small><b>${rows.length}</b></div>
     <div class="kpi bad"><small>Total à encaisser</small><b>${money(total)}</b></div>

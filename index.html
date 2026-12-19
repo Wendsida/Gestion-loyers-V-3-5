@@ -222,7 +222,7 @@ function nextNo(y){
 
 /* ================= Navigation ================= */
 let S={view:'home',param:null,month:curMonth(),filter:'all',q:'',ty:new Date().getFullYear(),ry:new Date().getFullYear()};
-const ADMIN_ONLY=['tform','expenses','reports','more'];
+const ADMIN_ONLY=['tform','expenses','reports','more','dues'];
 function go(v,p,mode){
   if(!isAdmin()&&ADMIN_ONLY.includes(v)){if(v!=='more')toast('Réservé à l\'administrateur.');v=v==='more'?'settings':'home';p=null;}
   S.view=v;S.param=p==null?null:p;
@@ -230,7 +230,7 @@ function go(v,p,mode){
   render();window.scrollTo(0,0);
 }
 window.addEventListener('popstate',e=>{const st=e.state;if(!st||!st.v)return;if(MODE==='cloud'&&!ME.uid)return;go(st.v,st.p,'pop');});
-function navOf(v){let n=({home:'home',tenants:'tenants',tenant:'tenants',tform:'tenants',pay:'pay',receipt:'pay',expenses:'expenses',more:'more',reports:'more',settings:'more'})[v];if(!isAdmin()&&n==='more')n='settings';return n;}
+function navOf(v){let n=({home:'home',tenants:'tenants',tenant:'tenants',tform:'tenants',pay:'pay',receipt:'pay',expenses:'expenses',more:'more',reports:'more',dues:'more',settings:'more'})[v];if(!isAdmin()&&n==='more')n='settings';return n;}
 function renderNav(){
   const items=isAdmin()?[['home','📊','Tableau',"go('home')"],['tenants','👥','Locataires',"go('tenants')"],['pay','💰','Paiement','payNew()'],['expenses','🧾','Dépenses',"go('expenses')"],['more','☰','Plus',"go('more')"]]
                       :[['home','📊','Tableau',"go('home')"],['tenants','👥','Locataires',"go('tenants')"],['pay','💰','Encaisser','payNew()'],['settings','⚙️','Réglages',"go('settings')"]];
@@ -243,7 +243,7 @@ function fixMonthInputs(){if(MONTH_OK)return;document.querySelectorAll('input[ty
 function render(){
   inval();
   if(MODE==='cloud'&&ME.uid&&!(R.tenants&&R.payments)){app.innerHTML=head(db.settings.owner||'Gestion Loyers')+'<div class="empty card">⏳ Chargement des données…</div>';updSync();return;}
-  const f={home,tenants:tenantsV,tenant:tenantV,tform:tformV,pay:payV,receipt:receiptV,expenses:expensesV,more:moreV,reports:reportsV,settings:settingsV}[S.view];
+  const f={home,tenants:tenantsV,tenant:tenantV,tform:tformV,pay:payV,receipt:receiptV,expenses:expensesV,more:moreV,reports:reportsV,dues:duesV,settings:settingsV}[S.view];
   app.innerHTML=f();
   const n=navOf(S.view);
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===n));
@@ -695,9 +695,63 @@ function saveExp(){
 function delExp(id){if(!isAdmin())return;const e=db.expenses.find(x=>x.id===id);if(!e)return;removeDocs('Dépense supprimée',[['expenses',e]]);render();}
 
 /* ================= Plus / Rapports (administrateur) ================= */
+function duesList(){
+  return db.tenants.map(t=>{const list=unpaidMonths(t,null,true);return {t,list,total:list.reduce((a,x)=>a+x.rest,0)};})
+    .filter(r=>r.list.length).sort((a,b)=>b.total-a.total||a.t.name.localeCompare(b.t.name));
+}
+function duesMsg(){
+  const rows=duesList(),s=db.settings,total=rows.reduce((a,r)=>a+r.total,0);
+  let msg=`*RESTES À PAYER* au ${fmtDate(todayISO())}\n${rows.length} locataire(s) non à jour · Total : *${money(total)}*\n`;
+  rows.forEach(r=>{
+    msg+=`\n*${r.t.name}* (${typeLabel(r.t)} ${r.t.unit}) : ${money(r.total)}\n`+r.list.map(x=>'• '+monthLabel(x.m)+' : '+money(x.rest)).join('\n')+'\n';
+  });
+  if(s.owner)msg+=`\n— ${s.owner}`;
+  if(msg.length>3500)msg=msg.slice(0,3400).replace(/\n[^\n]*$/,'')+'\n… (liste complète : export CSV)';
+  return msg;
+}
+function duesWA(){
+  if(!isAdmin())return;
+  if(!duesList().length){toast('Tous les locataires sont à jour.');return;}
+  const u='https://wa.me/?text='+encodeURIComponent(duesMsg());
+  const w=window.open(u,'_blank');if(!w)location.href=u;
+}
+function duesCsv(){
+  if(!isAdmin())return;
+  const rows=[['Locataire','Type','Bien','Mois','Loyer du mois','Déjà payé','Reste à payer']];
+  duesList().forEach(r=>r.list.forEach(x=>{const rent=rentOf(r.t,x.m);rows.push([r.t.name,typeLabel(r.t),r.t.unit,x.m,rent,rent-x.rest,x.rest]);}));
+  rows.push(['TOTAL','','','','','',duesList().reduce((a,r)=>a+r.total,0)]);
+  dlBlob(new Blob([csv(rows)],{type:'text/csv;charset=utf-8'}),'restes-a-payer-'+todayISO()+'.csv');
+}
+function duesV(){
+  const rows=duesList(),total=rows.reduce((a,r)=>a+r.total,0),byM={};
+  rows.forEach(r=>r.list.forEach(x=>{const o=byM[x.m]||(byM[x.m]={sum:0,n:0});o.sum+=x.rest;o.n++;}));
+  const months=Object.keys(byM).sort();
+  if(!rows.length)return head('Restes à payer',"go('more')")+'<div class="empty card">🎉 Tous les locataires sont à jour.</div>';
+  return head('Restes à payer',"go('more')")+`
+  <div class="grid">
+    <div class="kpi bad"><small>Locataires non à jour</small><b>${rows.length}</b></div>
+    <div class="kpi bad"><small>Total à encaisser</small><b>${money(total)}</b></div>
+  </div>
+  <div class="btns"><button class="btn wa" onclick="duesWA()">💬 Envoyer sur WhatsApp</button><button class="btn sec" onclick="duesCsv()">⬇️ Exporter en CSV</button></div>
+  <div class="card" style="margin-top:12px"><h2>Par locataire</h2>
+  ${rows.map(r=>{const t=r.t;return `
+  <div style="padding:8px 0 10px;border-bottom:1px solid var(--bd)">
+    <div class="row" style="border:0;padding:4px 0" onclick="go('tenant','${t.id}')"><div class="g"><b>${esc(t.name)}</b><small>${typeLabel(t)} ${esc(t.unit)}${isCurrent(t)?'':' · parti'}</small></div><b style="color:var(--bad)">${money(r.total)}</b></div>
+    ${r.list.map(x=>{const rent=rentOf(t,x.m),paid=rent-x.rest;return `<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0 3px 12px;font-size:14px"><span>${monthLabel(x.m)}${paid>0?' <small style="color:var(--mu)">(payé '+moneyN(paid)+' sur '+moneyN(rent)+')</small>':''}</span><b>${money(x.rest)}</b></div>`;}).join('')}
+    ${t.phone?`<div class="btns"><button class="btn wa sm" onclick="remind('${t.id}')">💬 Relancer</button></div>`:''}
+  </div>`;}).join('')}
+  </div>
+  <div class="card"><h2>Total par mois</h2>
+  ${months.map(m=>`<div class="row"><div class="g"><b>${monthLabel(m)}</b><small>${byM[m].n} locataire(s)</small></div><b>${money(byM[m].sum)}</b></div>`).join('')}
+  <div class="row"><div class="g"><b>Total</b></div><b style="color:var(--bad)">${money(total)}</b></div>
+  </div>
+  <p class="hint">Mois échus uniquement : le mois en cours compte une fois le jour limite de paiement dépassé. Ce total correspond aux arriérés du tableau de bord.</p>`;
+}
 function moreV(){
+  const d=duesList(),dt=d.reduce((a,r)=>a+r.total,0);
   return head('Plus')+`
-  <div class="card"><div class="row" onclick="go('reports')"><div class="g"><b>📈 Rapport annuel</b><small>Attendu, encaissé, dépenses, net · export CSV</small></div>›</div>
+  <div class="card"><div class="row" onclick="go('dues')"><div class="g"><b>📋 Restes à payer</b><small>${d.length?d.length+' locataire(s) non à jour · '+money(dt):'Par mois et par locataire non à jour · tout est à jour'}</small></div>›</div>
+  <div class="row" onclick="go('reports')"><div class="g"><b>📈 Rapport annuel</b><small>Attendu, encaissé, dépenses, net · export CSV</small></div>›</div>
   <div class="row" onclick="go('settings')"><div class="g"><b>⚙️ Paramètres</b><small>Bailleur, reçus, thème, code PIN, compte, sauvegarde</small></div>›</div></div>`;
 }
 function reportsV(){

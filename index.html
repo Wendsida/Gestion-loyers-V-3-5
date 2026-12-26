@@ -176,7 +176,7 @@ function cover(t){
   const direct={};let maxM=lastMonth(t);
   const ob=openBefore(t),om=ob?openMap(t):{};
   Object.keys(om).forEach(k=>{if(MOK.test(k)&&typeof om[k]==='number'){direct[k]=(direct[k]||0)+om[k];if(k>maxM&&isActiveIn(t,k))maxM=k;}});
-  db.payments.forEach(p=>{if(live(p)&&p.tenantId===t.id&&(!ob||p.date>=ob)){direct[p.month]=(direct[p.month]||0)+p.amount;const pe=(p.monthTo&&MOK.test(p.monthTo)&&p.monthTo>p.month)?p.monthTo:p.month;if(pe>maxM&&isActiveIn(t,pe))maxM=pe;}});
+  db.payments.forEach(p=>{if(live(p)&&p.tenantId===t.id&&(!ob||p.date>=ob)){direct[p.month]=(direct[p.month]||0)+p.amount;if(p.month>maxM&&isActiveIn(t,p.month))maxM=p.month;}});
   const res={};let carry=0;
   for(let k=t.start,i=0;k&&k<=maxM&&i<1200;k=shiftMonth(k,1),i++){
     const avail=(direct[k]||0)+carry;
@@ -222,7 +222,7 @@ function nextNo(y){
 
 /* ================= Navigation ================= */
 let S={view:'home',param:null,month:curMonth(),filter:'all',q:'',ty:new Date().getFullYear(),ry:new Date().getFullYear()};
-const ADMIN_ONLY=['tform','expenses','reports','more'];
+const ADMIN_ONLY=['tform','expenses','reports','more','dues'];
 function go(v,p,mode){
   if(!isAdmin()&&ADMIN_ONLY.includes(v)){if(v!=='more')toast('Réservé à l\'administrateur.');v=v==='more'?'settings':'home';p=null;}
   S.view=v;S.param=p==null?null:p;
@@ -230,10 +230,10 @@ function go(v,p,mode){
   render();window.scrollTo(0,0);
 }
 window.addEventListener('popstate',e=>{const st=e.state;if(!st||!st.v)return;if(MODE==='cloud'&&!ME.uid)return;go(st.v,st.p,'pop');});
-function navOf(v){let n=({home:'home',tenants:'tenants',tenant:'tenants',tform:'tenants',pay:'pay',receipt:'pay',expenses:'expenses',more:'more',reports:'more',dues:isAdmin()?'more':'dues',settings:'more'})[v];if(!isAdmin()&&n==='more')n='settings';return n;}
+function navOf(v){let n=({home:'home',tenants:'tenants',tenant:'tenants',tform:'tenants',pay:'pay',receipt:'pay',expenses:'expenses',more:'more',reports:'more',dues:'more',settings:'more'})[v];if(!isAdmin()&&n==='more')n='settings';return n;}
 function renderNav(){
   const items=isAdmin()?[['home','📊','Tableau',"go('home')"],['tenants','👥','Locataires',"go('tenants')"],['pay','💰','Paiement','payNew()'],['expenses','🧾','Dépenses',"go('expenses')"],['more','☰','Plus',"go('more')"]]
-                      :[['home','📊','Tableau',"go('home')"],['tenants','👥','Locataires',"go('tenants')"],['pay','💰','Encaisser','payNew()'],['dues','📋','Restes',"go('dues')"],['settings','⚙️','Réglages',"go('settings')"]];
+                      :[['home','📊','Tableau',"go('home')"],['tenants','👥','Locataires',"go('tenants')"],['pay','💰','Encaisser','payNew()'],['settings','⚙️','Réglages',"go('settings')"]];
   $('#nav').innerHTML=items.map(i=>`<button data-v="${i[0]}" onclick="${i[3]}"><span>${i[1]}</span>${i[2]}</button>`).join('');
   $('nav').style.display=(MODE==='cloud'&&!ME.uid)?'none':'';
 }
@@ -260,7 +260,7 @@ function updSync(){
 }
 window.addEventListener('online',updSync);window.addEventListener('offline',updSync);
 function onData(){
-  updSync();checkAlerts();
+  updSync();
   const a=document.activeElement,typing=a&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);
   if(['tform','pay','expenses','settings'].includes(S.view)||typing)return;
   render();
@@ -290,7 +290,7 @@ function home(){
   const cancels=isAdmin()?db.payments.filter(p=>!live(p)&&p.cancelledAt&&Date.now()-Date.parse(p.cancelledAt)<30*864e5).sort((a,b)=>String(b.cancelledAt).localeCompare(String(a.cancelledAt))).slice(0,5):[];
   const badN=isAdmin()?BADc.tenants+BADc.payments+BADc.expenses:0;
   const extraCards=
-   alertCard()+(badN?`<div class="card warn"><b>⚠ ${badN} enregistrement(s) invalide(s) ignoré(s)</b><div class="hint" style="color:inherit">Des données mal formées reçues du cloud ne sont pas affichées.</div></div>`:'')+
+   (badN?`<div class="card warn"><b>⚠ ${badN} enregistrement(s) invalide(s) ignoré(s)</b><div class="hint" style="color:inherit">Des données mal formées reçues du cloud ne sont pas affichées.</div></div>`:'')+
    (orphans.length?`<div class="card warn"><b>⚠ ${orphans.length} paiement(s) sans locataire</b><div class="hint" style="color:inherit">Touchez pour ouvrir et supprimer si nécessaire.</div>${orphans.slice(0,5).map(p=>`<div class="row" onclick="go('receipt','${p.id}')"><div class="g"><b>${money(p.amount)}</b><small>${esc(p.no)} · ${fmtDate(p.date)}</small></div>›</div>`).join('')}</div>`:'')+
    (cancels.length?`<div class="card"><h2>Annulations récentes (30 jours)</h2>${cancels.map(p=>{const t=tById(p.tenantId);return `<div class="row" onclick="go('receipt','${p.id}')"><div class="g"><b>${esc(t?t.name:'—')} · ${money(p.amount)}</b><small>${fmtDate((p.cancelledAt||'').slice(0,10))} · par ${p.cancelledByRole==='collector'?"l'encaisseur":"l'admin"}${p.cancelReason?' · '+esc(p.cancelReason):''}</small></div>›</div>`;}).join('')}</div>`:'')+
    (former.length?`<div class="card"><h2>Anciens locataires avec dette (${former.length})</h2>${former.map(t=>`<div class="row" onclick="go('tenant','${t.id}')"><div class="g"><b>${esc(t.name)}</b><small>${typeLabel(t)} ${esc(t.unit)} · parti</small></div><b style="color:var(--bad)">${money(stats(t).balance)}</b></div>`).join('')}</div>`:'');
@@ -317,7 +317,7 @@ function home(){
   ${late.length?late.map(r=>`<div class="row"><div class="g"><b>${esc(r.t.name)}</b><small>${typeLabel(r.t)} ${esc(r.t.unit)} · reste ${money(rentOf(r.t,m)-r.paid)}</small></div>${badge(r.st)}<button class="btn sm wa" onclick="remind('${r.t.id}','${m}')" title="Relancer">💬</button><button class="btn sm" onclick="payFor('${r.t.id}','${m}')">Encaisser</button></div>`).join(''):`<div class="empty">${rows.length?'🎉 Tout est payé pour ce mois':(isAdmin()?'Aucun locataire pour ce mois.<br><br><button class="btn sm" onclick="go(\'tform\')">Ajouter un locataire</button>':'Aucun locataire pour ce mois.')}</div>`}
   </div>
   <div class="card"><h2>Derniers paiements</h2>
-  ${recent.length?recent.map(p=>{const t=tById(p.tenantId);return `<div class="row" onclick="go('receipt','${p.id}')"><div class="g"><b>${esc(t?t.name:'—')}</b><small>${periodLabel(p)} · ${fmtDate(p.date)}${MODE==='cloud'?' · '+byLabel(p):''}</small></div><b>${money(p.amount)}</b></div>`;}).join(''):'<div class="empty">Aucun paiement enregistré.</div>'}
+  ${recent.length?recent.map(p=>{const t=tById(p.tenantId);return `<div class="row" onclick="go('receipt','${p.id}')"><div class="g"><b>${esc(t?t.name:'—')}</b><small>${monthLabel(p.month)} · ${fmtDate(p.date)}${MODE==='cloud'?' · '+byLabel(p):''}</small></div><b>${money(p.amount)}</b></div>`;}).join(''):'<div class="empty">Aucun paiement enregistré.</div>'}
   </div>`;
 }
 
@@ -345,7 +345,7 @@ function tenantList(){
 function payRow(p){
   const x=!live(p);
   const who=p.cancelledByRole==='collector'?"l'encaisseur":"l'admin";
-  return `<div class="row" style="${x?'opacity:.65':''}"><div class="g" onclick="go('receipt','${p.id}')"><b style="${x?'text-decoration:line-through':''}">${money(p.amount)}</b><small>${periodLabel(p)} · ${fmtDate(p.date)} · ${esc(p.no)}${MODE==='cloud'?' · '+byLabel(p):''}${x?' · <b style="color:var(--bad)">ANNULÉ</b> le '+fmtDate((p.cancelledAt||'').slice(0,10))+(MODE==='cloud'?' par '+who:'')+(p.cancelReason?' · motif : '+esc(p.cancelReason):''):''}</small></div><button class="btn sm sec" onclick="go('receipt','${p.id}')">🧾</button>${isAdmin()&&!x&&partsOf(p).length<2?`<button class="btn sm sec" onclick="payEdit('${p.id}')">✏️</button>`:''}${canCancel(p)?`<button class="btn sm red" onclick="cancelPay('${p.id}')">⛔</button>`:''}${isAdmin()&&x?`<button class="btn sm sec" onclick="restorePay('${p.id}')">↩</button>`:''}</div>`;
+  return `<div class="row" style="${x?'opacity:.65':''}"><div class="g" onclick="go('receipt','${p.id}')"><b style="${x?'text-decoration:line-through':''}">${money(p.amount)}</b><small>${monthLabel(p.month)} · ${fmtDate(p.date)} · ${esc(p.no)}${MODE==='cloud'?' · '+byLabel(p):''}${x?' · <b style="color:var(--bad)">ANNULÉ</b> le '+fmtDate((p.cancelledAt||'').slice(0,10))+(MODE==='cloud'?' par '+who:'')+(p.cancelReason?' · motif : '+esc(p.cancelReason):''):''}</small></div><button class="btn sm sec" onclick="go('receipt','${p.id}')">🧾</button>${isAdmin()&&!x?`<button class="btn sm sec" onclick="payEdit('${p.id}')">✏️</button>`:''}${canCancel(p)?`<button class="btn sm red" onclick="cancelPay('${p.id}')">⛔</button>`:''}${isAdmin()&&x?`<button class="btn sm sec" onclick="restorePay('${p.id}')">↩</button>`:''}</div>`;
 }
 function tenantV(){
   const t=tById(S.param);if(!t)return head('Locataire',"go('tenants')")+'<div class="empty">Introuvable.</div>';
@@ -453,30 +453,10 @@ function purgePay(id){
 }
 
 /* ================= Paiements ================= */
-/* ---- Paiement sur plusieurs mois : un seul reçu, avec le détail par mois ---- */
-const partsOf=p=>Array.isArray(p&&p.parts)?p.parts.filter(x=>x&&MOK.test(x.m||'')&&typeof x.a==='number'&&x.a>0):[];
-function periodLabel(p){
-  const q=partsOf(p);if(q.length<2)return monthLabel(p.month);
-  let seq=true;for(let i=1;i<q.length;i++)if(q[i].m!==shiftMonth(q[i-1].m,1))seq=false;
-  return (seq?monthLabel(q[0].m)+' à '+monthLabel(q[q.length-1].m):q.map(x=>monthLabel(x.m)).join(', '))+' ('+q.length+' mois)';
-}
-/* Reste dû mois par mois sur n mois consécutifs à partir de m (s'arrête à la fin de la location) */
-function monthsRest(t,m,n){
-  const out=[];let k=m;
-  for(let i=0;i<n;i++,k=shiftMonth(k,1)){if(i>0&&!isActiveIn(t,k))break;out.push({m:k,rest:Math.max(0,rentOf(t,k)-paidFor(t.id,k))});}
-  return out;
-}
-/* Répartit le montant dans l'ordre sur les mois non soldés ; l'éventuel excédent s'ajoute au dernier mois */
-function allocParts(t,m,n,amount){
-  const parts=[];let left=amount;
-  monthsRest(t,m,n).forEach(x=>{if(left<=0)return;const a=Math.min(left,x.rest);if(a>0){parts.push({m:x.m,a});left-=a;}});
-  if(left>0){if(parts.length)parts[parts.length-1].a+=left;else parts.push({m,a:left});}
-  return parts;
-}
 let payPre=null;
-function payFor(tid,m,n){payPre={tid,m:m||curMonth(),n:n||1};go('pay');}
+function payFor(tid,m){payPre={tid,m:m||curMonth()};go('pay');}
 function payNew(){payPre=null;go('pay');}
-function payEdit(id){if(!isAdmin())return;const p=pById(id);if(partsOf(p).length>1){toast('Paiement sur plusieurs mois : annulez-le puis ressaisissez-le.');return;}payPre={tid:p.tenantId,m:p.month,edit:id};go('pay');}
+function payEdit(id){if(!isAdmin())return;const p=pById(id);payPre={tid:p.tenantId,m:p.month,edit:id};go('pay');}
 function payV(){
   if(!db.tenants.length)return head('Paiement')+`<div class="empty card">${isAdmin()?'Ajoutez d\'abord un locataire.<br><br><button class="btn" onclick="go(\'tform\')">➕ Ajouter un locataire</button>':'Aucun locataire pour le moment.'}</div>`;
   const cur=db.tenants.filter(isCurrent);const list=cur.length?cur:db.tenants;
@@ -488,8 +468,7 @@ function payV(){
   return head(ed?'Modifier le paiement':'Enregistrer un paiement')+`
   <div class="card">
   <label>Locataire</label><select id="p_t" ${ed?'disabled':''} onchange="payDefaults()">${all.map(t=>`<option value="${t.id}" ${t.id===pre.tid?'selected':''}>${esc(t.name)} — ${esc(t.unit)}${isCurrent(t)?'':' (parti)'}</option>`).join('')}</select>
-  <label>Mois réglé${ed?'':' (le premier, si plusieurs mois)'}</label><input id="p_m" type="month" value="${pre.m}" onchange="payDefaults()">
-  ${ed?'':`<label>Nombre de mois réglés (1 = un seul mois)</label><input id="p_n2" type="number" inputmode="numeric" min="1" max="12" value="${Math.min(12,pre.n||1)}" oninput="payDefaults()">`}
+  <label>Mois réglé</label><input id="p_m" type="month" value="${pre.m}" onchange="payDefaults()">
   <label>Montant reçu (${esc(db.settings.currency)})</label><input id="p_a" oninput="payDefaults(true)" type="number" inputmode="numeric" min="1" value="${ed?ed.amount:''}">
   <div class="hint" id="p_h"></div>
   <label>Date du paiement</label><input id="p_d" type="date" value="${ed?ed.date:todayISO()}">
@@ -497,19 +476,10 @@ function payV(){
   <label>Remarque (facultatif)</label><input id="p_n" value="${ed?esc(ed.note):''}">
   <div class="btns"><button class="btn" onclick="savePay('${ed?ed.id:''}')">✔ ${ed?'Enregistrer les modifications':'Enregistrer et créer le reçu'}</button></div>
   </div>
-  ${ed?'':`<div class="card"><h2>Derniers paiements</h2>${recent.length?recent.map(p=>{const t=tById(p.tenantId);return `<div class="row" onclick="go('receipt','${p.id}')"><div class="g"><b>${esc(t?t.name:'—')}</b><small>${periodLabel(p)} · ${fmtDate(p.date)}</small></div><b>${money(p.amount)}</b><span>🧾</span></div>`;}).join(''):'<div class="empty">Aucun paiement.</div>'}</div>`}`;
+  ${ed?'':`<div class="card"><h2>Derniers paiements</h2>${recent.length?recent.map(p=>{const t=tById(p.tenantId);return `<div class="row" onclick="go('receipt','${p.id}')"><div class="g"><b>${esc(t?t.name:'—')}</b><small>${monthLabel(p.month)} · ${fmtDate(p.date)}</small></div><b>${money(p.amount)}</b><span>🧾</span></div>`;}).join(''):'<div class="empty">Aucun paiement.</div>'}</div>`}`;
 }
 function payDefaults(keepAmount){
   const sel=$('#p_t');const t=tById(sel&&sel.value);if(!t)return;const m=$('#p_m').value||curMonth();
-  const ne=$('#p_n2'),n=Math.min(12,Math.max(1,Math.round(+(ne&&ne.value))||1));
-  if(n>1&&MOK.test(m)){
-    const ms=monthsRest(t,m,n),tot=ms.reduce((a,x)=>a+x.rest,0);
-    if(!keepAmount)$('#p_a').value=tot||ms.reduce((a,x)=>a+rentOf(t,x.m),0);
-    const a=Math.round(+$('#p_a').value)||0;
-    const det=ms.length>4?ms.length+' mois, de '+monthLabel(ms[0].m)+' à '+monthLabel(ms[ms.length-1].m):ms.map(x=>monthLabel(x.m)+' : '+money(x.rest)).join(' · ');
-    $('#p_h').textContent=det+' · Total à régler : '+money(tot)+(a>tot?' · ⚠ excédent de '+money(a-tot)+' ajouté au dernier mois':a<tot?' · paiement partiel : il restera '+money(tot-a)+' à payer sur ces mois':'');
-    return;
-  }
   const rent=rentOf(t,m),paid=paidFor(t.id,m),rest=Math.max(0,rent-paid);
   if(!keepAmount)$('#p_a').value=rest||rent;
   const a=Math.round(+$('#p_a').value)||0;
@@ -525,12 +495,9 @@ function savePay(editId){
     const p=pById(editId);Object.assign(p,{month:m,amount,date:d,method:$('#p_mode').value,note:$('#p_n').value.trim()});
     p.editedAt=new Date().toISOString();p.editedBy=ME.uid||'local';p.balanceAfter=stats(t).balance;fx.set('payments',p);toast('Paiement modifié ✔');go('receipt',p.id,'r');return;
   }
-  const ne=$('#p_n2'),nm=ne?Math.min(12,Math.max(1,Math.round(+ne.value)||1)):1;
-  let pm=m,extra={};
-  if(nm>1){const parts=allocParts(t,m,nm,amount);if(parts.length){pm=parts[0].m;if(parts.length>1)extra={monthTo:parts[parts.length-1].m,parts};}}
-  if(db.payments.some(x=>live(x)&&x.tenantId===t.id&&x.month===pm&&x.amount===amount&&x.date===d)&&!confirm('Un paiement identique (même locataire, mois, montant et date) existe déjà. Enregistrer quand même ?'))return;
-  const p=Object.assign({id:uid(),no:nextNo(d.slice(0,4)),tenantId:t.id,month:pm,amount,date:d,method:$('#p_mode').value,note:$('#p_n').value.trim(),createdAt:Date.now(),balanceAfter:0,
-    by:isAdmin()?'admin':'collector',createdBy:ME.uid||'local'},extra);
+  if(db.payments.some(x=>live(x)&&x.tenantId===t.id&&x.month===m&&x.amount===amount&&x.date===d)&&!confirm('Un paiement identique (même locataire, mois, montant et date) existe déjà. Enregistrer quand même ?'))return;
+  const p={id:uid(),no:nextNo(d.slice(0,4)),tenantId:t.id,month:m,amount,date:d,method:$('#p_mode').value,note:$('#p_n').value.trim(),createdAt:Date.now(),balanceAfter:0,
+    by:isAdmin()?'admin':'collector',createdBy:ME.uid||'local'};
   db.payments.push(p);p.balanceAfter=stats(t).balance;fx.set('payments',p);toast('Paiement enregistré ✔');go('receipt',p.id,'r');
 }
 
@@ -546,8 +513,7 @@ function receiptV(){
    <div class="ln"><span>Date</span><b>${fmtDate(p.date)}</b></div>
    <div class="ln"><span>Reçu de</span><b>${esc(t.name)}</b></div>
    <div class="ln"><span>Bien loué</span><b>${typeLabel(t)} ${esc(t.unit)}</b></div>
-   <div class="ln"><span>Période réglée</span><b>${periodLabel(p)}</b></div>
-   ${partsOf(p).length>1?partsOf(p).map(x=>`<div class="ln" style="padding:5px 0 5px 14px"><span>• ${monthLabel(x.m)}</span><b>${money(x.a)}</b></div>`).join(''):''}
+   <div class="ln"><span>Période réglée</span><b>${monthLabel(p.month)}</b></div>
    <div class="ln"><span>Mode de paiement</span><b>${esc(p.method)}</b></div>
    ${p.note?`<div class="ln"><span>Remarque</span><b>${esc(p.note)}</b></div>`:''}
    <div class="amt"><small>MONTANT REÇU</small><b>${money(p.amount)}</b></div>
@@ -555,7 +521,7 @@ function receiptV(){
    <div class="ft">${esc(s.footer)}${s.phone?'<br>'+esc(s.phone):''}${s.address?'<br>'+esc(s.address):''}</div>
   </div></div>
   ${live(p)?`<div class="btns"><button class="btn wa" onclick="sendWA('${p.id}')">💬 Envoyer sur WhatsApp</button><button class="btn" onclick="sharePdf('${p.id}')">📄 Partager le PDF</button></div>`:`<div class="card warn"><b>⛔ Encaissement annulé</b> le ${fmtDate((p.cancelledAt||'').slice(0,10))}${MODE==='cloud'?' par '+(p.cancelledByRole==='collector'?"l'encaisseur":"l'admin"):''}. Ce montant n'est plus compté dans les loyers.${p.cancelReason?'<br>Motif : '+esc(p.cancelReason):''}</div>`}
-  <div class="btns"><button class="btn sec" onclick="downloadPdf('${p.id}')">⬇️ PDF</button><button class="btn sec" onclick="window.print()">🖨 Imprimer</button>${isAdmin()&&live(p)&&partsOf(p).length<2?`<button class="btn sec" onclick="payEdit('${p.id}')">✏️ Modifier</button>`:''}${canCancel(p)?`<button class="btn red" onclick="cancelPay('${p.id}')">⛔ Annuler l'encaissement</button>`:''}${isAdmin()&&!live(p)?`<button class="btn sec" onclick="restorePay('${p.id}')">↩ Rétablir</button><button class="btn red" onclick="purgePay('${p.id}')">🗑 Supprimer définitivement</button>`:''}</div>
+  <div class="btns"><button class="btn sec" onclick="downloadPdf('${p.id}')">⬇️ PDF</button><button class="btn sec" onclick="window.print()">🖨 Imprimer</button>${isAdmin()&&live(p)?`<button class="btn sec" onclick="payEdit('${p.id}')">✏️ Modifier</button>`:''}${canCancel(p)?`<button class="btn red" onclick="cancelPay('${p.id}')">⛔ Annuler l'encaissement</button>`:''}${isAdmin()&&!live(p)?`<button class="btn sec" onclick="restorePay('${p.id}')">↩ Rétablir</button><button class="btn red" onclick="purgePay('${p.id}')">🗑 Supprimer définitivement</button>`:''}</div>
   ${isAdmin()&&p.editedAt?`<p class="hint">Paiement modifié le ${fmtDate(String(p.editedAt).slice(0,10))}.</p>`:''}
   <p class="hint">« Envoyer sur WhatsApp » ouvre la conversation avec ${esc(t.phone||'le numéro du locataire (à renseigner)')}. « Partager le PDF » permet de joindre le fichier dans WhatsApp.</p>`;
 }
@@ -569,7 +535,7 @@ function waNumber(raw){
 }
 function receiptMsg(p,t){
   const s=db.settings;
-  return `*REÇU DE PAIEMENT* N° ${p.no}\n\nBonjour ${t.name},\nNous accusons réception de *${money(p.amount)}* ${partsOf(p).length>1?'pour les loyers suivants ('+typeLabel(t)+' '+t.unit+') :\n'+partsOf(p).map(x=>'• '+monthLabel(x.m)+' : '+money(x.a)).join('\n')+'.':'pour le loyer de '+monthLabel(p.month)+' ('+typeLabel(t)+' '+t.unit+').'}\n\n📅 Date : ${fmtDate(p.date)}\n💳 Mode : ${p.method}\n`+
+  return `*REÇU DE PAIEMENT* N° ${p.no}\n\nBonjour ${t.name},\nNous accusons réception de *${money(p.amount)}* pour le loyer de ${monthLabel(p.month)} (${typeLabel(t)} ${t.unit}).\n\n📅 Date : ${fmtDate(p.date)}\n💳 Mode : ${p.method}\n`+
    (p.balanceAfter>0?`⚠️ Reste à payer : ${money(p.balanceAfter)}\n`:p.balanceAfter<0?`✅ Avance : ${money(-p.balanceAfter)}\n`:`✅ Votre compte est à jour\n`)+
    `\n${s.footer}${s.owner?'\n— '+s.owner:''}${s.phone?'\n'+s.phone:''}`;
 }
@@ -621,17 +587,10 @@ function receiptPdf(p,t){
     c.text(40,776,12,cut(s.owner||'Gestion Loyers',60),{color:[1,1,1]});
     c.text(40,756,11,'N° '+p.no,{color:[1,1,1],bold:1});
     if(!live(p))c.text(395,800,24,'ANNULE',{bold:1,color:[1,.75,.75]});
-    const rows=[['Date de paiement',fmtDate(p.date)],['Reçu de',cut(t.name,42)],['Bien loué',cut(typeLabel(t)+' '+t.unit,42)],['Période réglée',cut(periodLabel(p),56)],['Mode de paiement',p.method]];
+    const rows=[['Date de paiement',fmtDate(p.date)],['Reçu de',cut(t.name,42)],['Bien loué',cut(typeLabel(t)+' '+t.unit,42)],['Période réglée',monthLabel(p.month)],['Mode de paiement',p.method]];
     if(p.note)rows.push(['Remarque',cut(p.note,50)]);
-    const q=partsOf(p),step=q.length>1?44:52;
     let y=700;
-    rows.forEach(r=>{c.text(40,y,10,r[0].toUpperCase(),{color:GRAY});c.text(40,y-18,14,r[1],{bold:1});c.line(40,y-30,555,y-30);y-=step;});
-    if(q.length>1){
-      c.text(40,y,10,'DÉTAIL PAR MOIS',{color:GRAY});
-      const half=Math.ceil(q.length/2);
-      q.forEach((x,i)=>{const col=i<half?0:1,row=i<half?i:i-half;c.text(40+col*265,y-18-row*16,11,monthLabel(x.m)+' : '+money(x.a),{bold:1});});
-      y-=18+half*16+8;
-    }
+    rows.forEach(r=>{c.text(40,y,10,r[0].toUpperCase(),{color:GRAY});c.text(40,y-18,14,r[1],{bold:1});c.line(40,y-30,555,y-30);y-=52;});
     c.rect(40,y-52,515,64,[.8,.984,.945]);
     c.text(56,y-8,10,'MONTANT REÇU',{color:[.067,.369,.349],bold:1});
     c.text(56,y-38,26,money(p.amount),{bold:1,color:[.067,.369,.349]});
@@ -736,39 +695,6 @@ function saveExp(){
 function delExp(id){if(!isAdmin())return;const e=db.expenses.find(x=>x.id===id);if(!e)return;removeDocs('Dépense supprimée',[['expenses',e]]);render();}
 
 /* ================= Plus / Rapports (administrateur) ================= */
-/* ---- Signalement à l'administrateur : restes à payer encaissés par l'encaisseur ----
-   Un encaissement est un « reste à payer » s'il règle un mois déjà échu, ou s'il complète un paiement partiel du même mois. */
-function isArrearsPay(p){
-  if(!p||p.by!=='collector'||!live(p))return false;
-  if(String(p.month)<String(p.date).slice(0,7))return true;
-  return db.payments.some(x=>x.id!==p.id&&live(x)&&x.tenantId===p.tenantId&&x.month===p.month&&(x.createdAt||0)<(p.createdAt||0));
-}
-const collectorAlerts=()=>isAdmin()?db.payments.filter(p=>isArrearsPay(p)&&(p.createdAt||0)>(dev.alertSeen||0)).sort(byDate):[];
-function seenAlerts(){dev.alertSeen=Date.now();saveDev();render();}
-let alertToastAt=0;
-function checkAlerts(){
-  if(!isAdmin()||MODE!=='cloud'||!R.payments)return;
-  if(dev.alertSeen===undefined){dev.alertSeen=Date.now();saveDev();return;}
-  const a=collectorAlerts(),newest=a.reduce((m,p)=>Math.max(m,p.createdAt||0),0);
-  if(!a.length||newest<=alertToastAt)return;
-  alertToastAt=newest;
-  const sum=a.reduce((s,p)=>s+p.amount,0);
-  toast('🔔 L\'encaisseur a encaissé '+money(sum)+' de restes à payer ('+a.length+' paiement'+(a.length>1?'s':'')+')','Voir',()=>go('home'));
-}
-function alertCard(){
-  const a=collectorAlerts();if(!a.length)return '';
-  return `<div class="card warn"><b>🔔 ${a.length} reste(s) à payer encaissé(s) par l'encaisseur</b>
-  ${a.slice(0,5).map(p=>{const t=tById(p.tenantId);return `<div class="row" onclick="go('receipt','${p.id}')"><div class="g"><b>${esc(t?t.name:'—')} · ${money(p.amount)}</b><small>${periodLabel(p)} · ${fmtDate(p.date)} · ${esc(p.no)}</small></div>›</div>`;}).join('')}
-  ${a.length>5?`<div class="hint" style="color:inherit">… et ${a.length-5} autre(s) : voir « Restes à payer ».</div>`:''}
-  <div class="btns"><button class="btn sm" onclick="seenAlerts()">✔ Marquer comme vu</button><button class="btn sm sec" onclick="go('dues')">Voir les restes</button></div></div>`;
-}
-function collectorCard(){
-  if(!isAdmin())return '';
-  const lim=Date.now()-30*864e5,l=db.payments.filter(p=>isArrearsPay(p)&&(p.createdAt||0)>=lim).sort(byDate);
-  if(!l.length)return '';
-  return `<div class="card"><h2>Restes encaissés par l'encaisseur (30 jours)</h2>
-  ${l.map(p=>{const t=tById(p.tenantId);return `<div class="row" onclick="go('receipt','${p.id}')"><div class="g"><b>${esc(t?t.name:'—')}</b><small>${periodLabel(p)} · ${fmtDate(p.date)} · ${esc(p.no)}</small></div><b>${money(p.amount)}</b></div>`;}).join('')}</div>`;
-}
 function duesList(){
   return db.tenants.map(t=>{const list=unpaidMonths(t,null,true);return {t,list,total:list.reduce((a,x)=>a+x.rest,0)};})
     .filter(r=>r.list.length).sort((a,b)=>b.total-a.total||a.t.name.localeCompare(b.t.name));
@@ -800,26 +726,25 @@ function duesV(){
   const rows=duesList(),total=rows.reduce((a,r)=>a+r.total,0),byM={};
   rows.forEach(r=>r.list.forEach(x=>{const o=byM[x.m]||(byM[x.m]={sum:0,n:0});o.sum+=x.rest;o.n++;}));
   const months=Object.keys(byM).sort();
-  if(!rows.length)return head('Restes à payer',isAdmin()?"go('more')":'')+'<div class="empty card">🎉 Tous les locataires sont à jour.</div>'+collectorCard();
-  return head('Restes à payer',isAdmin()?"go('more')":'')+`
+  if(!rows.length)return head('Restes à payer',"go('more')")+'<div class="empty card">🎉 Tous les locataires sont à jour.</div>';
+  return head('Restes à payer',"go('more')")+`
   <div class="grid">
     <div class="kpi bad"><small>Locataires non à jour</small><b>${rows.length}</b></div>
     <div class="kpi bad"><small>Total à encaisser</small><b>${money(total)}</b></div>
   </div>
-  ${isAdmin()?`<div class="btns"><button class="btn wa" onclick="duesWA()">💬 Envoyer sur WhatsApp</button><button class="btn sec" onclick="duesCsv()">⬇️ Exporter en CSV</button></div>`:''}
+  <div class="btns"><button class="btn wa" onclick="duesWA()">💬 Envoyer sur WhatsApp</button><button class="btn sec" onclick="duesCsv()">⬇️ Exporter en CSV</button></div>
   <div class="card" style="margin-top:12px"><h2>Par locataire</h2>
   ${rows.map(r=>{const t=r.t;return `
   <div style="padding:8px 0 10px;border-bottom:1px solid var(--bd)">
     <div class="row" style="border:0;padding:4px 0" onclick="go('tenant','${t.id}')"><div class="g"><b>${esc(t.name)}</b><small>${typeLabel(t)} ${esc(t.unit)}${isCurrent(t)?'':' · parti'}</small></div><b style="color:var(--bad)">${money(r.total)}</b></div>
     ${r.list.map(x=>{const rent=rentOf(t,x.m),paid=rent-x.rest;return `<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0 3px 12px;font-size:14px"><span>${monthLabel(x.m)}${paid>0?' <small style="color:var(--mu)">(payé '+moneyN(paid)+' sur '+moneyN(rent)+')</small>':''}</span><b>${money(x.rest)}</b></div>`;}).join('')}
-    <div class="btns"><button class="btn sm" onclick="payFor('${t.id}','${r.list[0].m}')">💰 Encaisser</button>${r.list.length>1?`<button class="btn sm" onclick="payFor('${t.id}','${r.list[0].m}',${Math.min(12,monthsBetween(r.list[0].m,r.list[r.list.length-1].m))})">💰 Tout régler (${r.list.length} mois)</button>`:''}${t.phone?`<button class="btn wa sm" onclick="remind('${t.id}')">💬 Relancer</button>`:''}</div>
+    ${t.phone?`<div class="btns"><button class="btn wa sm" onclick="remind('${t.id}')">💬 Relancer</button></div>`:''}
   </div>`;}).join('')}
   </div>
   <div class="card"><h2>Total par mois</h2>
   ${months.map(m=>`<div class="row"><div class="g"><b>${monthLabel(m)}</b><small>${byM[m].n} locataire(s)</small></div><b>${money(byM[m].sum)}</b></div>`).join('')}
   <div class="row"><div class="g"><b>Total</b></div><b style="color:var(--bad)">${money(total)}</b></div>
   </div>
-  ${collectorCard()}
   <p class="hint">Mois échus uniquement : le mois en cours compte une fois le jour limite de paiement dépassé. Ce total correspond aux arriérés du tableau de bord.</p>`;
 }
 function moreV(){
@@ -844,7 +769,7 @@ function reportsV(){
 function csv(rows){return '﻿'+rows.map(r=>r.map(c=>{let v=String(c==null?'':c);if(typeof c==='string'&&/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"';}).join(';')).join('\r\n');}
 function exportCsv(kind,y){
   let rows,name;
-  if(kind==='pay'){rows=[['N° reçu','Date','Locataire','Bien','Mois réglé','Montant','Mode','Encaissé par','Statut','Remarque']].concat(vis().filter(p=>p.date.startsWith(y)).sort((a,b)=>a.date.localeCompare(b.date)).map(p=>{const t=tById(p.tenantId)||{};return [p.no,p.date,t.name,t.unit,(p.monthTo?p.month+' à '+p.monthTo:p.month),p.amount,p.method,byLabel(p),live(p)?'Valide':'Annulé',p.note];}));name='paiements-'+y;}
+  if(kind==='pay'){rows=[['N° reçu','Date','Locataire','Bien','Mois réglé','Montant','Mode','Encaissé par','Statut','Remarque']].concat(vis().filter(p=>p.date.startsWith(y)).sort((a,b)=>a.date.localeCompare(b.date)).map(p=>{const t=tById(p.tenantId)||{};return [p.no,p.date,t.name,t.unit,p.month,p.amount,p.method,byLabel(p),live(p)?'Valide':'Annulé',p.note];}));name='paiements-'+y;}
   else if(kind==='exp'){rows=[['Date','Libellé','Catégorie','Montant']].concat(db.expenses.filter(e=>e.date.startsWith(y)).sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,e.label,e.cat,e.amount]));name='depenses-'+y;}
   else{rows=[['Locataire','Type','Bien','Loyer','Début','Fin','Total dû','Total payé','Solde (dû)']].concat(db.tenants.map(t=>{const s=stats(t);return [t.name,typeLabel(t),t.unit,t.rent,t.start,t.end,s.due,s.paid,s.balance];}));name='situation-locataires-'+todayISO();}
   dlBlob(new Blob([csv(rows)],{type:'text/csv;charset=utf-8'}),name+'.csv');

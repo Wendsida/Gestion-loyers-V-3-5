@@ -168,20 +168,33 @@ const isCurrent=t=>!t.end||t.end>=curMonth();
 const lastMonth=t=>t.end&&t.end<curMonth()?t.end:curMonth();
 /* Loyer applicable à un mois (historique : t.rents = [{from:'AAAA-MM',amount}], sinon t.rent) */
 function rentOf(t,m){const r=t.rents;if(!r||!r.length)return t.rent;let v=r[0].amount;for(const x of r){if(x.from<=m)v=x.amount;else break;}return v;}
-/* Montant « couvert » par mois : un paiement qui dépasse le loyer du mois est reporté sur les mois suivants */
+/* Montant « couvert » par mois : les paiements règlent les mois dans l'ordre, du plus ancien au plus récent */
 let COV={};
 function inval(){COV={};}
 function cover(t){
   if(COV[t.id])return COV[t.id];
-  const direct={};let maxM=lastMonth(t);
   const ob=openBefore(t),om=ob?openMap(t):{};
-  Object.keys(om).forEach(k=>{if(MOK.test(k)&&typeof om[k]==='number'){direct[k]=(direct[k]||0)+om[k];if(k>maxM&&isActiveIn(t,k))maxM=k;}});
-  db.payments.forEach(p=>{if(live(p)&&p.tenantId===t.id&&(!ob||p.date>=ob)){direct[p.month]=(direct[p.month]||0)+p.amount;const pe=(p.monthTo&&MOK.test(p.monthTo)&&p.monthTo>p.month)?p.monthTo:p.month;if(pe>maxM&&isActiveIn(t,pe))maxM=pe;}});
-  const res={};let carry=0;
+  const res={};let pool=0,aEnd='';
+  /* 1) Historique clôturé : totaux par mois conservés tels quels (l'éventuel excédent est reporté) */
+  const ok=Object.keys(om).filter(k=>MOK.test(k)&&typeof om[k]==='number').sort();
+  if(ok.length){
+    aEnd=ok[ok.length-1];let carry=0;
+    for(let k=t.start,i=0;k&&k<=aEnd&&i<1200;k=shiftMonth(k,1),i++){
+      const avail=(om[k]||0)+carry;
+      if(!isActiveIn(t,k)){carry=0;continue;}
+      const c=Math.min(avail,rentOf(t,k));res[k]=c;carry=avail-c;
+    }
+    pool=carry;
+  }
+  /* 2) Paiements : tout l'argent reçu règle les mois dans l'ordre, du plus ancien au plus récent, sans sauter de mois,
+        quel que soit le mois indiqué sur le reçu (un paiement cumulé sur plusieurs mois suit le même ordre) */
+  let maxM=lastMonth(t);
+  ok.forEach(k=>{if(k>maxM&&isActiveIn(t,k))maxM=k;});
+  db.payments.forEach(p=>{if(live(p)&&p.tenantId===t.id&&(!ob||p.date>=ob)){pool+=p.amount;const pe=(p.monthTo&&MOK.test(p.monthTo)&&p.monthTo>p.month)?p.monthTo:p.month;if(pe>maxM&&isActiveIn(t,pe))maxM=pe;}});
   for(let k=t.start,i=0;k&&k<=maxM&&i<1200;k=shiftMonth(k,1),i++){
-    const avail=(direct[k]||0)+carry;
-    if(!isActiveIn(t,k)){carry=0;continue;}
-    const c=Math.min(avail,rentOf(t,k));res[k]=c;carry=avail-c;
+    if(!isActiveIn(t,k))break;
+    const rent=rentOf(t,k),have=res[k]||0,pay=Math.max(0,Math.min(pool,rent-have));
+    res[k]=have+pay;pool-=pay;
   }
   return COV[t.id]=res;
 }
@@ -826,7 +839,7 @@ function duesV(){
   ${rows.map(r=>{const t=r.t;return `
   <div style="padding:8px 0 10px;border-bottom:1px solid var(--bd)">
     <div class="row" style="border:0;padding:4px 0" onclick="go('tenant','${t.id}')"><div class="g"><b>${esc(t.name)}</b><small>${typeLabel(t)} ${esc(t.unit)}${isCurrent(t)?'':' · parti'}</small></div><b style="color:var(--bad)">${money(r.total)}</b></div>
-    ${r.list.map((x,i)=>{const rent=rentOf(t,x.m),paid=rent-x.rest;return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0 4px 12px;font-size:14px${i?';opacity:.8':''}"><span style="min-width:0;white-space:nowrap">${monthLabel(x.m)}${paid>0?' <small style="color:var(--mu)">(payé '+moneyN(paid)+' sur '+moneyN(rent)+')</small>':''}</span><span style="display:flex;align-items:center;gap:10px;flex-shrink:0"><b>${money(x.rest)}</b>${i===0?`<button class="btn sm" style="width:auto;margin:0" onclick="payFor('${t.id}','${x.m}')">💰 Encaisser</button>`:`<button class="btn sm sec" style="width:auto;margin:0" onclick="toast(skipMsg('${r.list[0].m}'))" aria-label="Verrouillé : régler d'abord ${monthLabel(r.list[0].m)}">🔒 Verrouillé</button>`}</span></div>`;}).join('')}
+    ${r.list.map((x,i)=>{const rent=rentOf(t,x.m),paid=rent-x.rest;return `<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:6px 0 6px 12px;font-size:14px${i?';opacity:.85':''}"><span style="flex:1 1 130px;min-width:0">${monthLabel(x.m)}${paid>0?' <small style="color:var(--mu)">(payé '+moneyN(paid)+' sur '+moneyN(rent)+')</small>':''}</span><span style="display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 10px;flex:0 1 auto;margin-left:auto"><b style="white-space:nowrap">${money(x.rest)}</b>${i===0?`<button class="btn sm" style="width:auto;margin:0" onclick="payFor('${t.id}','${x.m}')">💰 Encaisser</button>`:`<button class="btn sm sec" style="width:auto;margin:0" onclick="toast(skipMsg('${r.list[0].m}'))" aria-label="Verrouillé : régler d'abord ${monthLabel(r.list[0].m)}">🔒 Verrouillé</button>`}</span></div>`;}).join('')}
     <div class="btns">${r.list.length>1?`<button class="btn sm" onclick="payFor('${t.id}','${r.list[0].m}',${Math.min(12,monthsBetween(r.list[0].m,r.list[r.list.length-1].m))})">💰 Tout régler (${r.list.length} mois)</button>`:''}${t.phone?`<button class="btn wa sm" onclick="remind('${t.id}')">💬 Relancer</button>`:''}</div>
   </div>`;}).join('')}
   </div>
